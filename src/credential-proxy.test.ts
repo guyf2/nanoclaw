@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'http';
+import fs from 'fs';
 import type { AddressInfo } from 'net';
 
 const mockEnv: Record<string, string> = {};
@@ -11,21 +12,7 @@ vi.mock('./logger.js', () => ({
   logger: { info: vi.fn(), error: vi.fn(), debug: vi.fn(), warn: vi.fn() },
 }));
 
-// Prevent reading real ~/.claude/.credentials.json in tests
-vi.mock('fs', async () => {
-  const actual = await vi.importActual<typeof import('fs')>('fs');
-  return {
-    ...actual,
-    readFileSync: vi.fn((filePath: unknown, ...args: unknown[]) => {
-      if (typeof filePath === 'string' && filePath.endsWith('.credentials.json')) {
-        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-      }
-      return (actual.readFileSync as (...a: unknown[]) => unknown)(filePath, ...args);
-    }),
-  };
-});
-
-import { startCredentialProxy } from './credential-proxy.js';
+import { startCredentialProxy, _resetTokenCacheForTests } from './credential-proxy.js';
 
 function makeRequest(
   port: number,
@@ -63,6 +50,17 @@ describe('credential-proxy', () => {
 
   beforeEach(async () => {
     lastUpstreamHeaders = {};
+    _resetTokenCacheForTests();
+
+    // Prevent reading real ~/.claude/.credentials.json — vi.mock('fs', async)
+    // is unreliable for built-in modules in ESM mode; vi.spyOn is the
+    // reliable alternative.
+    vi.spyOn(fs, 'readFileSync').mockImplementation((filePath: unknown, ...args: unknown[]) => {
+      if (typeof filePath === 'string' && filePath.endsWith('.credentials.json')) {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      }
+      return (fs.readFileSync as (...a: unknown[]) => unknown)(filePath, ...args);
+    });
 
     upstreamServer = http.createServer((req, res) => {
       lastUpstreamHeaders = { ...req.headers };
@@ -74,6 +72,7 @@ describe('credential-proxy', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await new Promise<void>((r) => proxyServer?.close(() => r()));
     await new Promise<void>((r) => upstreamServer?.close(() => r()));
     for (const key of Object.keys(mockEnv)) delete mockEnv[key];

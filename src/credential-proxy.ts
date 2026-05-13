@@ -49,6 +49,11 @@ const TOKEN_CACHE_TTL_MS = 30_000;
 let cachedToken: string | null = null;
 let cacheExpiry = 0;
 
+export function _resetTokenCacheForTests(): void {
+  cachedToken = null;
+  cacheExpiry = 0;
+}
+
 function readTokenFromCredentials(): string | null {
   try {
     const raw = fs.readFileSync(CREDENTIALS_PATH, 'utf-8');
@@ -125,9 +130,7 @@ export function startCredentialProxy(port: number, host = '127.0.0.1'): Promise<
             // not supported").
             const existing = (headers['anthropic-beta'] as string) ?? '';
             if (!existing.includes('oauth-2025-04-20')) {
-              headers['anthropic-beta'] = existing
-                ? `${existing},oauth-2025-04-20`
-                : 'oauth-2025-04-20';
+              headers['anthropic-beta'] = existing ? `${existing},oauth-2025-04-20` : 'oauth-2025-04-20';
             }
             headers['anthropic-dangerous-direct-browser-access'] = 'true';
             if (!headers['x-app']) headers['x-app'] = 'cli';
