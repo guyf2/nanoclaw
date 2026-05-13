@@ -22,6 +22,7 @@ import {
 import { materializeContainerJson } from './container-config.js';
 import { getContainerConfig } from './db/container-configs.js';
 import { updateContainerConfigScalars, updateContainerConfigJson } from './db/container-configs.js';
+import { upsertHostDestination } from './db/session-db.js';
 import { CONTAINER_RUNTIME_BIN, hostGatewayArgs, readonlyMountArgs, stopContainer } from './container-runtime.js';
 import { composeGroupClaudeMd } from './claude-md-compose.js';
 import { getAgentGroup } from './db/agent-groups.js';
@@ -40,8 +41,10 @@ import {
 } from './providers/provider-container-registry.js';
 import {
   heartbeatPath,
+  inboundDbPath,
   markContainerRunning,
   markContainerStopped,
+  openInboundDb,
   sessionDir,
   writeSessionRouting,
 } from './session-manager.js';
@@ -120,6 +123,17 @@ async function spawnContainer(session: Session): Promise<void> {
     writeDestinations(agentGroup.id, session.id);
   }
   writeSessionRouting(agentGroup.id, session.id);
+
+  // Always register the host destination so the agent trusts CC→Jarvis messages.
+  // Guard with existsSync: if the DB file doesn't exist yet, openInboundDb would
+  // create an empty file (no tables) and upsertHostDestination would throw.
+  {
+    const dbPath = inboundDbPath(agentGroup.id, session.id);
+    if (fs.existsSync(dbPath)) {
+      const inDb = openInboundDb(agentGroup.id, session.id);
+      try { upsertHostDestination(inDb); } finally { inDb.close(); }
+    }
+  }
 
   // Materialize container.json from DB — writes fresh file and returns
   // the config object, threaded through provider resolution, buildMounts,

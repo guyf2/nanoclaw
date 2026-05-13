@@ -63,6 +63,19 @@ export interface DestinationRow {
   agent_group_id: string | null;
 }
 
+/**
+ * Insert (or replace) the trusted host destination row so messages with
+ * channelType='host' and platformId='host' produce `from="Claude Code"`.
+ * Called on every container wake after writeDestinations / writeSessionRouting.
+ * Safe to call multiple times — INSERT OR REPLACE is idempotent.
+ */
+export function upsertHostDestination(db: Database.Database): void {
+  db.prepare(
+    `INSERT OR REPLACE INTO destinations (name, display_name, type, channel_type, platform_id, agent_group_id)
+     VALUES ('Claude Code', 'Claude Code', 'channel', 'host', 'host', NULL)`,
+  ).run();
+}
+
 export function replaceDestinations(db: Database.Database, entries: DestinationRow[]): void {
   const tx = db.transaction((rows: DestinationRow[]) => {
     db.prepare('DELETE FROM destinations').run();
