@@ -43,7 +43,7 @@ import {
   type ContainerState,
 } from './db/session-db.js';
 import { log } from './log.js';
-import { openInboundDb, openOutboundDb, openOutboundDbRw, inboundDbPath, heartbeatPath } from './session-manager.js';
+import { openInboundDb, openOutboundDb, openOutboundDbRw, inboundDbPath, heartbeatPath, markContainerStopped } from './session-manager.js';
 import { isContainerRunning, killContainer, wakeContainer } from './container-runner.js';
 import type { Session } from './types.js';
 
@@ -149,6 +149,14 @@ async function sweepSession(session: Session): Promise<void> {
   if (!agentGroup) return;
 
   const inPath = inboundDbPath(agentGroup.id, session.id);
+  const alive = isContainerRunning(session.id);
+
+  // Reconcile DB status when OS-level container is gone.
+  // isContainerRunning uses in-memory Map so this is valid even before DB opens.
+  if (!alive && session.container_status !== 'stopped') {
+    markContainerStopped(session.id);
+  }
+
   if (!fs.existsSync(inPath)) return;
 
   let inDb: Database.Database;
@@ -178,14 +186,12 @@ async function sweepSession(session: Session): Promise<void> {
     // would keep bumping process_after into the future, dueCount would stay 0,
     // and the wake would never fire.
     const dueCount = countDueMessages(inDb);
-    if (dueCount > 0 && !isContainerRunning(session.id)) {
+    if (dueCount > 0 && !alive) {
       log.info('Waking container for due messages', { sessionId: session.id, count: dueCount });
       // wakeContainer never throws — transient spawn failures (OneCLI down,
       // etc.) return false and leave messages pending for the next tick.
       await wakeContainer(session);
     }
-
-    const alive = isContainerRunning(session.id);
 
     // 3. Running-container SLA: absolute ceiling + per-claim stuck rules.
     if (alive && outDb) {

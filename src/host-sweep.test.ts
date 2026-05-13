@@ -4,9 +4,13 @@
  * don't have to mock the filesystem or the container runner.
  */
 import Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
 import { deleteOrphanProcessingClaims, getProcessingClaims } from './db/session-db.js';
+import { initTestDb, closeDb } from './db/connection.js';
+import { runMigrations } from './db/migrations/index.js';
+import { createAgentGroup } from './db/agent-groups.js';
+import { createSession, getRunningSessions, updateSession } from './db/sessions.js';
 import {
   ABSOLUTE_CEILING_MS,
   CLAIM_STUCK_MS,
@@ -332,5 +336,92 @@ describe('parseSqliteUtc', () => {
     // bare string returns different values depending on the host TZ.)
     const bare = '2026-04-20T12:00:00';
     expect(parseSqliteUtc(bare)).toBe(Date.parse(bare + 'Z'));
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ghost-session reconciliation
+//
+// Verifies that the DB-level operation performed by the sweep reconciliation
+// path correctly removes a session from getRunningSessions() after
+// markContainerStopped (i.e. updateSession({ container_status: 'stopped' })) is
+// called. Tests the invariant that sweepSession enforces when the OS-level
+// container is gone but the DB row still says 'running' or 'idle'.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('ghost-session reconciliation — container_status reset', () => {
+  beforeEach(() => {
+    const db = initTestDb();
+    runMigrations(db);
+    createAgentGroup({
+      id: 'ag-ghost',
+      name: 'Ghost Agent',
+      folder: 'ghost-agent',
+      agent_provider: null,
+      created_at: new Date().toISOString(),
+    });
+  });
+
+  afterEach(() => {
+    closeDb();
+  });
+
+  it('session with container_status=running disappears from getRunningSessions after updateSession to stopped', () => {
+    const session = {
+      id: 'sess-ghost-1',
+      agent_group_id: 'ag-ghost',
+      messaging_group_id: null,
+      thread_id: null,
+      agent_provider: null,
+      status: 'active' as const,
+      container_status: 'running' as const,
+      last_active: null,
+      created_at: new Date().toISOString(),
+    };
+    createSession(session);
+
+    expect(getRunningSessions().some((s) => s.id === session.id)).toBe(true);
+
+    updateSession(session.id, { container_status: 'stopped' });
+
+    expect(getRunningSessions().some((s) => s.id === session.id)).toBe(false);
+  });
+
+  it('session with container_status=idle disappears from getRunningSessions after updateSession to stopped', () => {
+    const session = {
+      id: 'sess-ghost-2',
+      agent_group_id: 'ag-ghost',
+      messaging_group_id: null,
+      thread_id: null,
+      agent_provider: null,
+      status: 'active' as const,
+      container_status: 'idle' as const,
+      last_active: null,
+      created_at: new Date().toISOString(),
+    };
+    createSession(session);
+
+    expect(getRunningSessions().some((s) => s.id === session.id)).toBe(true);
+
+    updateSession(session.id, { container_status: 'stopped' });
+
+    expect(getRunningSessions().some((s) => s.id === session.id)).toBe(false);
+  });
+
+  it('session already stopped is not included in getRunningSessions', () => {
+    const session = {
+      id: 'sess-ghost-3',
+      agent_group_id: 'ag-ghost',
+      messaging_group_id: null,
+      thread_id: null,
+      agent_provider: null,
+      status: 'active' as const,
+      container_status: 'stopped' as const,
+      last_active: null,
+      created_at: new Date().toISOString(),
+    };
+    createSession(session);
+
+    expect(getRunningSessions().some((s) => s.id === session.id)).toBe(false);
   });
 });
