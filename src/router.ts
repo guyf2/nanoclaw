@@ -167,6 +167,16 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
     event = { ...event, threadId: null };
   }
 
+  // Normalize base-channel thread encoding to null.
+  // Thread-aware adapters (e.g. Telegram Chat SDK) encode the main channel
+  // thread ID identically to the platform ID (e.g. "telegram:-chatId").
+  // Topic threads carry an additional numeric suffix (e.g. "telegram:-chatId:115").
+  // When threadId equals platformId, the message is in the main channel —
+  // reset to null so existing null-thread sessions are not orphaned.
+  if (event.threadId === event.platformId) {
+    event = { ...event, threadId: null };
+  }
+
   const isMention = event.message.isMention === true;
 
   // 1. Combined lookup: messaging_group row + count of wired agents in a

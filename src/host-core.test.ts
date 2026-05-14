@@ -595,6 +595,164 @@ describe('router', () => {
     // No session should have been created for this agent.
     expect(findSession('mg-1', null)).toBeUndefined();
   });
+
+  it('normalizes main-group threadId (telegram:-chatId) to null so existing null-thread sessions are reused', async () => {
+    const { routeInbound } = await import('./router.js');
+
+    // Create a Telegram messaging group + wiring for this test.
+    createMessagingGroup({
+      id: 'mg-tg',
+      channel_type: 'telegram',
+      platform_id: 'telegram:-1003825817759',
+      name: 'Telegram Group',
+      is_group: 1,
+      unknown_sender_policy: 'public',
+      created_at: now(),
+    });
+    createMessagingGroupAgent({
+      id: 'mga-tg',
+      messaging_group_id: 'mg-tg',
+      agent_group_id: 'ag-1',
+      engage_mode: 'pattern',
+      engage_pattern: '.',
+      sender_scope: 'all',
+      ignored_message_policy: 'drop',
+      session_mode: 'per-thread',
+      priority: 0,
+      created_at: now(),
+    });
+
+    // First message: main-group threadId ("telegram:-chatId") → must normalize to null.
+    await routeInbound({
+      channelType: 'telegram',
+      platformId: 'telegram:-1003825817759',
+      threadId: 'telegram:-1003825817759',
+      message: {
+        id: 'msg-tg-1',
+        kind: 'chat',
+        content: JSON.stringify({ sender: 'User', text: 'Hello main chat' }),
+        timestamp: now(),
+      },
+    });
+
+    // Session must have thread_id = null (not 'telegram:-1003825817759').
+    const session1 = findSession('mg-tg', null);
+    expect(session1).toBeDefined();
+
+    // Second message: same encoding → must REUSE the same session (no new session created).
+    await routeInbound({
+      channelType: 'telegram',
+      platformId: 'telegram:-1003825817759',
+      threadId: 'telegram:-1003825817759',
+      message: {
+        id: 'msg-tg-2',
+        kind: 'chat',
+        content: JSON.stringify({ sender: 'User', text: 'Second message' }),
+        timestamp: now(),
+      },
+    });
+
+    const session2 = findSession('mg-tg', null);
+    expect(session2).toBeDefined();
+    expect(session2!.id).toBe(session1!.id); // same session — not orphaned
+  });
+
+  it('preserves topic thread ID (telegram:-chatId:topicId) — creates a separate per-thread session', async () => {
+    const { routeInbound } = await import('./router.js');
+
+    createMessagingGroup({
+      id: 'mg-tg2',
+      channel_type: 'telegram',
+      platform_id: 'telegram:-1003825817759',
+      name: 'Telegram Group 2',
+      is_group: 1,
+      unknown_sender_policy: 'public',
+      created_at: now(),
+    });
+    createMessagingGroupAgent({
+      id: 'mga-tg2',
+      messaging_group_id: 'mg-tg2',
+      agent_group_id: 'ag-1',
+      engage_mode: 'pattern',
+      engage_pattern: '.',
+      sender_scope: 'all',
+      ignored_message_policy: 'drop',
+      session_mode: 'per-thread', // REQUIRED: no telegram adapter in tests → effectiveSessionMode='per-thread' → resolveSession stores threadId in DB row
+      priority: 0,
+      created_at: now(),
+    });
+
+    const topicThreadId = 'telegram:-1003825817759:115';
+
+    await routeInbound({
+      channelType: 'telegram',
+      platformId: 'telegram:-1003825817759',
+      threadId: topicThreadId,
+      message: {
+        id: 'msg-topic-1',
+        kind: 'chat',
+        content: JSON.stringify({ sender: 'User', text: 'Hello topic 115' }),
+        timestamp: now(),
+      },
+    });
+
+    // Session must have thread_id = topicThreadId (NOT null — not normalized).
+    const topicSession = findSession('mg-tg2', topicThreadId);
+    expect(topicSession).toBeDefined();
+
+    // No null-thread session should exist — topic thread did not collapse to main chat.
+    const nullSession = findSession('mg-tg2', null);
+    expect(nullSession).toBeUndefined();
+  });
+
+  it('does not normalize threadId when channelType/platformId do not match the thread prefix', async () => {
+    const { routeInbound } = await import('./router.js');
+
+    // Messaging group with channelType='telegram', platformId='telegram:-1003825817759'.
+    createMessagingGroup({
+      id: 'mg-tg3',
+      channel_type: 'telegram',
+      platform_id: 'telegram:-1003825817759',
+      name: 'Telegram Group 3',
+      is_group: 1,
+      unknown_sender_policy: 'public',
+      created_at: now(),
+    });
+    createMessagingGroupAgent({
+      id: 'mga-tg3',
+      messaging_group_id: 'mg-tg3',
+      agent_group_id: 'ag-1',
+      engage_mode: 'pattern',
+      engage_pattern: '.',
+      sender_scope: 'all',
+      ignored_message_policy: 'drop',
+      session_mode: 'per-thread', // REQUIRED: must store foreign threadId in DB row so assertion findSession(mgId, foreignThreadId) works
+      priority: 0,
+      created_at: now(),
+    });
+
+    // threadId has a DIFFERENT channel-type prefix (slack) — must NOT normalize.
+    const foreignThreadId = 'slack:C123:456';
+
+    await routeInbound({
+      channelType: 'telegram',
+      platformId: 'telegram:-1003825817759',
+      threadId: foreignThreadId,
+      message: {
+        id: 'msg-foreign-1',
+        kind: 'chat',
+        content: JSON.stringify({ sender: 'User', text: 'cross-channel confusion' }),
+        timestamp: now(),
+      },
+    });
+
+    // The session must carry the original threadId — it was NOT normalized to null.
+    const session = findSession('mg-tg3', foreignThreadId);
+    expect(session).toBeDefined();
+
+    const nullSession = findSession('mg-tg3', null);
+    expect(nullSession).toBeUndefined();
+  });
 });
 
 describe('routing metadata preservation', () => {
