@@ -4,6 +4,7 @@ import { writeSessionMessage } from '../../session-manager.js';
 import { register } from '../registry.js';
 import type { CallerContext } from '../frame.js';
 import { log } from '../../log.js';
+import { popHostReplies } from '../../channels/host-replies.js';
 
 register({
   name: 'sessions-send-host-message',
@@ -42,5 +43,27 @@ register({
     const woke = await wakeContainer(session);
     log.info('Host message sent', { sessionId: id, woke });
     return { ok: true, messageId: msgId, woke };
+  },
+});
+
+register({
+  name: 'sessions-get-host-replies',
+  description:
+    'Read and clear buffered replies from Jarvis to host-channel messages. Returns an array of reply strings and clears the buffer.',
+  access: 'open',
+  resource: 'sessions',
+  parseArgs(raw) {
+    const id = raw.id ?? raw.session_id;
+    if (typeof id !== 'string' || !id) throw new Error('id is required');
+    return { id };
+  },
+  async handler({ id }: { id: string }, ctx: CallerContext) {
+    if (ctx.caller !== 'host') {
+      return { ok: false, error: 'sessions-get-host-replies is restricted to the host process' };
+    }
+    const session = getSession(id);
+    if (!session) return { ok: false, error: `Session ${id} not found` };
+    const replies = popHostReplies(id);
+    return { ok: true, replies };
   },
 });

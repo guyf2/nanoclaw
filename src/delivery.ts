@@ -26,6 +26,7 @@ import { clearOutbox, openInboundDb, openOutboundDb, readOutboxFiles } from './s
 import { pauseTypingRefreshAfterDelivery, setTypingAdapter } from './modules/typing/index.js';
 import type { OutboundFile } from './channels/adapter.js';
 import type { Session } from './types.js';
+import { bufferHostReply } from './channels/host-replies.js';
 
 const ACTIVE_POLL_MS = 1000;
 const SWEEP_POLL_MS = 60_000;
@@ -199,7 +200,7 @@ async function drainSession(session: Session): Promise<void> {
         // back. Skip the pause for internal traffic (system actions,
         // agent-to-agent routing) — the user doesn't see those and
         // shouldn't get a gap in their typing indicator for them.
-        if (msg.kind !== 'system' && msg.channel_type !== 'agent') {
+        if (msg.kind !== 'system' && msg.channel_type !== 'agent' && msg.channel_type !== 'host') {
           pauseTypingRefreshAfterDelivery(session.id);
         }
       } catch (err) {
@@ -267,6 +268,19 @@ async function deliverMessage(
     }
     const { routeAgentMessage } = await import('./modules/agent-to-agent/agent-route.js');
     await routeAgentMessage(msg, session);
+    return;
+  }
+
+  // Host-channel — buffer the reply in-process for the host to read via
+  // sessions-get-host-replies. No messaging group row exists for host/host
+  // (and none should be created — this is an ephemeral in-process buffer).
+  // Returning here causes the caller to call markDelivered, which is correct.
+  if (msg.channel_type === 'host') {
+    const text = (content as { text?: string }).text;
+    if (text === undefined) {
+      log.warn('Host-channel message has no text field, serializing as JSON', { messageId: msg.id });
+    }
+    bufferHostReply(session.id, text ?? JSON.stringify(content));
     return;
   }
 

@@ -29,6 +29,7 @@ import { getAgentGroup } from './db/agent-groups.js';
 import { getDb, hasTable } from './db/connection.js';
 import { initGroupFilesystem } from './group-init.js';
 import { stopTypingRefresh } from './modules/typing/index.js';
+import { clearHostReplies } from './channels/host-replies.js';
 import { log } from './log.js';
 import { validateAdditionalMounts } from './modules/mount-security/index.js';
 // Provider host-side config barrel — each provider that needs host-side
@@ -131,7 +132,11 @@ async function spawnContainer(session: Session): Promise<void> {
     const dbPath = inboundDbPath(agentGroup.id, session.id);
     if (fs.existsSync(dbPath)) {
       const inDb = openInboundDb(agentGroup.id, session.id);
-      try { upsertHostDestination(inDb); } finally { inDb.close(); }
+      try {
+        upsertHostDestination(inDb);
+      } finally {
+        inDb.close();
+      }
     }
   }
 
@@ -192,6 +197,7 @@ async function spawnContainer(session: Session): Promise<void> {
     activeContainers.delete(session.id);
     markContainerStopped(session.id);
     stopTypingRefresh(session.id);
+    clearHostReplies(session.id);
     log.info('Container exited', { sessionId: session.id, code, containerName });
   });
 
@@ -199,6 +205,7 @@ async function spawnContainer(session: Session): Promise<void> {
     activeContainers.delete(session.id);
     markContainerStopped(session.id);
     stopTypingRefresh(session.id);
+    clearHostReplies(session.id);
     log.error('Container spawn error', { sessionId: session.id, err });
   });
 }
