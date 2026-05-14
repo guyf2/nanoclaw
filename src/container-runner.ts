@@ -31,6 +31,7 @@ import { initGroupFilesystem } from './group-init.js';
 import { stopTypingRefresh } from './modules/typing/index.js';
 import { clearHostReplies } from './channels/host-replies.js';
 import { log } from './log.js';
+import { readEnvFile } from './env.js';
 import { validateAdditionalMounts } from './modules/mount-security/index.js';
 // Provider host-side config barrel — each provider that needs host-side
 // container setup self-registers on import.
@@ -437,6 +438,13 @@ async function buildContainerArgs(
     for (const [key, value] of Object.entries(providerContribution.env)) {
       args.push('-e', `${key}=${value}`);
     }
+  }
+
+  // GitHub CLI token — injected from host .env so gh commands work inside the
+  // container without baking credentials into the image. Only added when present.
+  const ghEnv = readEnvFile(['GH_TOKEN']);
+  if (ghEnv.GH_TOKEN) {
+    args.push('-e', `GH_TOKEN=${ghEnv.GH_TOKEN}`);
   }
 
   // OneCLI gateway — injects HTTPS_PROXY + certs so container API calls
