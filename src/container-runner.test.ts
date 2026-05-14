@@ -85,11 +85,25 @@ beforeEach(() => {
 // --- helpers ---
 
 function makeAgentGroup(overrides: Partial<{ id: string; name: string; folder: string }> = {}) {
-  return { id: 'grp-1', name: 'test-group', folder: 'test-group', agent_provider: null, created_at: '2026-01-01', ...overrides };
+  return {
+    id: 'grp-1',
+    name: 'test-group',
+    folder: 'test-group',
+    agent_provider: null,
+    created_at: '2026-01-01',
+    ...overrides,
+  };
 }
 
 function makeContainerConfig(overrides: Partial<{ imageTag: string; skills: string[] | 'all' }> = {}) {
-  return { imageTag: '', skills: [] as string[], additionalMounts: [], mcpServers: {} as Record<string, import('./container-config.js').McpServerConfig>, packages: { apt: [] as string[], npm: [] as string[] }, ...overrides };
+  return {
+    imageTag: '',
+    skills: [] as string[],
+    additionalMounts: [],
+    mcpServers: {} as Record<string, import('./container-config.js').McpServerConfig>,
+    packages: { apt: [] as string[], npm: [] as string[] },
+    ...overrides,
+  };
 }
 
 describe('resolveProviderName', () => {
