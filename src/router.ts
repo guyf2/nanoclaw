@@ -168,11 +168,12 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
   }
 
   // Normalize base-channel thread encoding to null.
-  // Adapters with supportsThreads=true encode the main channel as
-  // "{channelType}:{platformId}" (no topic suffix). This is not a real
-  // sub-thread — keep null-thread session semantics so existing sessions
-  // are not orphaned when a thread-aware adapter is in use.
-  if (event.threadId === `${event.channelType}:${event.platformId}`) {
+  // Thread-aware adapters (e.g. Telegram Chat SDK) encode the main channel
+  // thread ID identically to the platform ID (e.g. "telegram:-chatId").
+  // Topic threads carry an additional numeric suffix (e.g. "telegram:-chatId:115").
+  // When threadId equals platformId, the message is in the main channel —
+  // reset to null so existing null-thread sessions are not orphaned.
+  if (event.threadId === event.platformId) {
     event = { ...event, threadId: null };
   }
 

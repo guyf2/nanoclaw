@@ -603,7 +603,7 @@ describe('router', () => {
     createMessagingGroup({
       id: 'mg-tg',
       channel_type: 'telegram',
-      platform_id: '-1003825817759',
+      platform_id: 'telegram:-1003825817759',
       name: 'Telegram Group',
       is_group: 1,
       unknown_sender_policy: 'public',
@@ -617,7 +617,7 @@ describe('router', () => {
       engage_pattern: '.',
       sender_scope: 'all',
       ignored_message_policy: 'drop',
-      session_mode: 'shared',
+      session_mode: 'per-thread',
       priority: 0,
       created_at: now(),
     });
@@ -625,7 +625,7 @@ describe('router', () => {
     // First message: main-group threadId ("telegram:-chatId") → must normalize to null.
     await routeInbound({
       channelType: 'telegram',
-      platformId: '-1003825817759',
+      platformId: 'telegram:-1003825817759',
       threadId: 'telegram:-1003825817759',
       message: {
         id: 'msg-tg-1',
@@ -642,7 +642,7 @@ describe('router', () => {
     // Second message: same encoding → must REUSE the same session (no new session created).
     await routeInbound({
       channelType: 'telegram',
-      platformId: '-1003825817759',
+      platformId: 'telegram:-1003825817759',
       threadId: 'telegram:-1003825817759',
       message: {
         id: 'msg-tg-2',
@@ -663,7 +663,7 @@ describe('router', () => {
     createMessagingGroup({
       id: 'mg-tg2',
       channel_type: 'telegram',
-      platform_id: '-1003825817759',
+      platform_id: 'telegram:-1003825817759',
       name: 'Telegram Group 2',
       is_group: 1,
       unknown_sender_policy: 'public',
@@ -686,7 +686,7 @@ describe('router', () => {
 
     await routeInbound({
       channelType: 'telegram',
-      platformId: '-1003825817759',
+      platformId: 'telegram:-1003825817759',
       threadId: topicThreadId,
       message: {
         id: 'msg-topic-1',
@@ -708,11 +708,11 @@ describe('router', () => {
   it('does not normalize threadId when channelType/platformId do not match the thread prefix', async () => {
     const { routeInbound } = await import('./router.js');
 
-    // Messaging group with channelType='telegram', platformId='-1003825817759'.
+    // Messaging group with channelType='telegram', platformId='telegram:-1003825817759'.
     createMessagingGroup({
       id: 'mg-tg3',
       channel_type: 'telegram',
-      platform_id: '-1003825817759',
+      platform_id: 'telegram:-1003825817759',
       name: 'Telegram Group 3',
       is_group: 1,
       unknown_sender_policy: 'public',
@@ -736,7 +736,7 @@ describe('router', () => {
 
     await routeInbound({
       channelType: 'telegram',
-      platformId: '-1003825817759',
+      platformId: 'telegram:-1003825817759',
       threadId: foreignThreadId,
       message: {
         id: 'msg-foreign-1',
