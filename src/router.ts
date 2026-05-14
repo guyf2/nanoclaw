@@ -167,6 +167,15 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
     event = { ...event, threadId: null };
   }
 
+  // Normalize base-channel thread encoding to null.
+  // Adapters with supportsThreads=true encode the main channel as
+  // "{channelType}:{platformId}" (no topic suffix). This is not a real
+  // sub-thread — keep null-thread session semantics so existing sessions
+  // are not orphaned when a thread-aware adapter is in use.
+  if (event.threadId === `${event.channelType}:${event.platformId}`) {
+    event = { ...event, threadId: null };
+  }
+
   const isMention = event.message.isMention === true;
 
   // 1. Combined lookup: messaging_group row + count of wired agents in a
