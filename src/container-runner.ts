@@ -5,6 +5,7 @@
  */
 import { ChildProcess, execSync, spawn } from 'child_process';
 import fs from 'fs';
+import { tmpdir } from 'os';
 import path from 'path';
 
 import { OneCLI } from '@onecli-sh/sdk';
@@ -53,6 +54,32 @@ import {
 import type { AgentGroup, Session } from './types.js';
 
 const onecli = new OneCLI({ url: ONECLI_URL, apiKey: ONECLI_API_KEY });
+
+/**
+ * Write GH_TOKEN to a chmod-600 temp file and return the `--env-file` arg pair
+ * plus a cleanup function. Using an env file instead of `-e KEY=VALUE` prevents
+ * the token from appearing in /proc/<pid>/cmdline and `ps aux` on the host.
+ *
+ * Callers must invoke cleanup() after spawn() has returned — Docker reads the
+ * file during startup, so it is safe to unlink immediately after spawn().
+ */
+export function writeGhTokenEnvFile(ghToken: string): {
+  argPair: ['--env-file', string];
+  cleanup: () => void;
+} {
+  const tmpDir = fs.mkdtempSync(path.join(tmpdir(), 'nc-gh-'));
+  const envFilePath = path.join(tmpDir, 'gh.env');
+  fs.writeFileSync(envFilePath, `GH_TOKEN=${ghToken}\n`, { mode: 0o600 });
+  const cleanup = () => {
+    try {
+      fs.unlinkSync(envFilePath);
+      fs.rmdirSync(tmpDir);
+    } catch {
+      /* ignore cleanup errors */
+    }
+  };
+  return { argPair: ['--env-file', envFilePath], cleanup };
+}
 
 /** Active containers tracked by session ID. */
 const activeContainers = new Map<string, { process: ChildProcess; containerName: string }>();
@@ -166,6 +193,16 @@ async function spawnContainer(session: Session): Promise<void> {
     agentIdentifier,
   );
 
+  // GH_TOKEN via env file — avoids the token appearing in /proc/<pid>/cmdline.
+  // The env file is chmod 600 (owner-only) and unlinked immediately after spawn.
+  const ghEnv = readEnvFile(['GH_TOKEN']);
+  let ghEnvFileCleanup: (() => void) | undefined;
+  if (ghEnv.GH_TOKEN) {
+    const { argPair, cleanup } = writeGhTokenEnvFile(ghEnv.GH_TOKEN);
+    args.push(...argPair);
+    ghEnvFileCleanup = cleanup;
+  }
+
   log.info('Spawning container', { sessionId: session.id, agentGroup: agentGroup.name, containerName });
 
   // Clear any orphan heartbeat from a previous container instance — the
@@ -175,6 +212,9 @@ async function spawnContainer(session: Session): Promise<void> {
   fs.rmSync(heartbeatPath(agentGroup.id, session.id), { force: true });
 
   const container = spawn(CONTAINER_RUNTIME_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+
+  // Unlink env file immediately — Docker has already read it at spawn time.
+  ghEnvFileCleanup?.();
 
   activeContainers.set(session.id, { process: container, containerName });
   markContainerRunning(session.id);
@@ -418,7 +458,7 @@ function syncSkillSymlinks(claudeDir: string, containerConfig: import('./contain
   }
 }
 
-async function buildContainerArgs(
+export async function buildContainerArgs(
   mounts: VolumeMount[],
   containerName: string,
   agentGroup: AgentGroup,
@@ -438,13 +478,6 @@ async function buildContainerArgs(
     for (const [key, value] of Object.entries(providerContribution.env)) {
       args.push('-e', `${key}=${value}`);
     }
-  }
-
-  // GitHub CLI token — injected from host .env so gh commands work inside the
-  // container without baking credentials into the image. Only added when present.
-  const ghEnv = readEnvFile(['GH_TOKEN']);
-  if (ghEnv.GH_TOKEN) {
-    args.push('-e', `GH_TOKEN=${ghEnv.GH_TOKEN}`);
   }
 
   // OneCLI gateway — injects HTTPS_PROXY + certs so container API calls
